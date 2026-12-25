@@ -22,7 +22,7 @@ env:
 jobs:
   build:
     name: iOS IPA
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 150
     steps:
       - name: Checkout Ratspeak Core
