@@ -214,8 +214,10 @@ final class RatspeakAlertHandoff: NSObject, UNUserNotificationCenterDelegate {
         else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
-        window.rootViewController = UIStoryboard(name: "LaunchScreen", bundle: nil)
-            .instantiateInitialViewController() ?? UIViewController()
+        // Builds without a compiled LaunchScreen.storyboard (no Xcode/ibtool) use a plain cover.
+        let launch: UIStoryboard? = Bundle.main.path(forResource: "LaunchScreen", ofType: "storyboardc") == nil
+            ? nil : UIStoryboard(name: "LaunchScreen", bundle: nil)
+        window.rootViewController = launch?.instantiateInitialViewController() ?? UIViewController()
         window.isHidden = false
         cover = window
     }
