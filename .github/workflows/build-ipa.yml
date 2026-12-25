@@ -1,0 +1,214 @@
+name: Build iOS IPA
+
+# Ad-hoc signed Ratspeak Core IPA (app + packet tunnel), target iOS 15.0.
+# For TrollStore / re-signing; no Apple certificate or provisioning profile
+# needed. Manual dispatch only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RATSPEAK_BUNDLE_ID: org.ratspeak.core
+  RATSPEAK_TEAM_ID: X92A7KF9SP
+  RATSPEAK_DEP_OWNER: ratspeak
+
+jobs:
+  build:
+    name: iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - name: Checkout Ratspeak Core
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: ratspeak-core
+          persist-credentials: false
+
+      - name: Load dependency pins
+        id: pins
+        shell: bash
+        working-directory: ratspeak-core
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          data = json.load(open("release/dependency-set.json"))
+          pins = {c["id"]: c["commit"] for c in data["components"]}
+          for key, component in [
+              ("rsreticulum", "rsreticulum"),
+              ("rslxmf", "rslxmf"),
+              ("rslxst", "rslxst"),
+              ("lrgp", "lrgp"),
+          ]:
+              print(f"{key}={pins[component]}")
+          PY
+
+      - name: Checkout rsReticulum
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: ${{ env.RATSPEAK_DEP_OWNER }}/rsReticulum
+          ref: ${{ steps.pins.outputs.rsreticulum }}
+          path: rsReticulum
+          persist-credentials: false
+
+      - name: Checkout rsLXMF
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: ${{ env.RATSPEAK_DEP_OWNER }}/rsLXMF
+          ref: ${{ steps.pins.outputs.rslxmf }}
+          path: rsLXMF
+          persist-credentials: false
+
+      - name: Checkout rsLXST
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: ${{ env.RATSPEAK_DEP_OWNER }}/rsLXST
+          ref: ${{ steps.pins.outputs.rslxst }}
+          path: rsLXST
+          persist-credentials: false
+
+      - name: Checkout lrgp-rs
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: ${{ env.RATSPEAK_DEP_OWNER }}/lrgp-rs
+          ref: ${{ steps.pins.outputs.lrgp }}
+          path: lrgp-rs
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.96.0"
+          targets: aarch64-apple-ios
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_27.2.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          fi
+          xcodebuild -version
+
+      - name: Stage bundle resources
+        shell: bash
+        working-directory: ratspeak-core
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 scripts/release/stage-bundle-resources.py . ios src-tauri/gen/apple/assets
+
+      - name: Build unsigned app
+        shell: bash
+        working-directory: ratspeak-core
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project src-tauri/gen/apple/ratspeak-core.xcodeproj \
+            -scheme ratspeak-core_iOS \
+            -configuration release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            RATSPEAK_BUNDLE_ID="$RATSPEAK_BUNDLE_ID" \
+            DEVELOPMENT_TEAM="$RATSPEAK_TEAM_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO \
+            RATSPEAK_MEMORY_LOG=NO \
+            build
+
+      - name: Sign and package IPA
+        shell: bash
+        working-directory: ratspeak-core
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          app="$RUNNER_TEMP/derived/Build/Products/release-iphoneos/Ratspeak Core.app"
+          tunnel="$app/PlugIns/RatspeakCoreTunnel.appex"
+          [[ -d "$tunnel" ]] || { echo "tunnel not embedded: $tunnel" >&2; exit 1; }
+
+          for pair in "$app:$RATSPEAK_BUNDLE_ID" "$tunnel:$RATSPEAK_BUNDLE_ID.tunnel"; do
+            bundle="${pair%:*}"
+            expected_id="${pair##*:}"
+            plist="$bundle/Info.plist"
+            [[ "$(plutil -extract MinimumOSVersion raw -o - "$plist")" == "15.0" ]]
+            [[ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" == "$expected_id" ]]
+            [[ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" == "$version" ]]
+            [[ "$(plutil -extract RatspeakAppGroup raw -o - "$plist")" == "group.$RATSPEAK_BUNDLE_ID" ]]
+            plutil -replace RatspeakKeychainGroup \
+              -string "$RATSPEAK_TEAM_ID.group.$RATSPEAK_BUNDLE_ID" "$plist"
+            [[ "$(plutil -extract RatspeakKeychainGroup raw -o - "$plist")" \
+               == "$RATSPEAK_TEAM_ID.group.$RATSPEAK_BUNDLE_ID" ]]
+            ! grep -Fq '$(' "$plist"
+          done
+
+          resolve_entitlements() {
+            local src="$1" dst="$2" bundle_id="$3"
+            python3 - "$src" "$dst" "$bundle_id" "$RATSPEAK_TEAM_ID" "$RATSPEAK_BUNDLE_ID" <<'PY'
+          import plistlib, sys
+          src, dst, bundle_id, team, app_group = sys.argv[1:]
+          with open(src, "rb") as f:
+              data = plistlib.load(f)
+          def sub(v):
+              if isinstance(v, str):
+                  return (v.replace("$(AppIdentifierPrefix)", team + ".")
+                           .replace("$(RATSPEAK_BUNDLE_ID)", app_group)
+                           .replace("$(PRODUCT_BUNDLE_IDENTIFIER)", bundle_id))
+              if isinstance(v, list):
+                  return [sub(x) for x in v]
+              if isinstance(v, dict):
+                  return {k: sub(x) for k, x in v.items()}
+              return v
+          data = sub(data)
+          data["application-identifier"] = f"{team}.{bundle_id}"
+          data["com.apple.developer.team-identifier"] = team
+          with open(dst, "wb") as f:
+              plistlib.dump(data, f, fmt=plistlib.FMT_XML)
+          PY
+          }
+
+          mkdir -p "$RUNNER_TEMP/sign"
+          resolve_entitlements \
+            src-tauri/gen/apple/RatspeakCoreTunnel/RatspeakCoreTunnel.entitlements \
+            "$RUNNER_TEMP/sign/tunnel.plist" "$RATSPEAK_BUNDLE_ID.tunnel"
+          resolve_entitlements \
+            src-tauri/gen/apple/ratspeak-core_iOS/ratspeak-core_iOS.entitlements \
+            "$RUNNER_TEMP/sign/app.plist" "$RATSPEAK_BUNDLE_ID"
+
+          codesign --force --sign - --timestamp=none \
+            --entitlements "$RUNNER_TEMP/sign/tunnel.plist" "$tunnel"
+          codesign --force --sign - --timestamp=none \
+            --entitlements "$RUNNER_TEMP/sign/app.plist" "$app"
+          codesign --verify --deep --strict "$app"
+
+          app_entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null)"
+          tunnel_entitlements="$(codesign -d --entitlements - --xml "$tunnel" 2>/dev/null)"
+          grep -q 'packet-tunnel-provider' <<<"$app_entitlements"
+          grep -q 'com.apple.developer.usernotifications.time-sensitive' <<<"$app_entitlements"
+          grep -q "$RATSPEAK_TEAM_ID.group.$RATSPEAK_BUNDLE_ID" <<<"$app_entitlements"
+          grep -q 'packet-tunnel-provider' <<<"$tunnel_entitlements"
+          grep -q 'com.apple.developer.networking.multicast' <<<"$tunnel_entitlements"
+          grep -q "$RATSPEAK_TEAM_ID.group.$RATSPEAK_BUNDLE_ID" <<<"$tunnel_entitlements"
+
+          rm -rf dist/ipa && mkdir -p dist/ipa/Payload
+          cp -R "$app" dist/ipa/Payload/
+          (cd dist/ipa && ditto -c -k --sequesterRsrc --keepParent Payload "../RatspeakCore-$version-ios15.ipa")
+          ls -lh "dist/RatspeakCore-$version-ios15.ipa"
+          (cd dist && shasum -a 256 -- "RatspeakCore-$version-ios15.ipa" > checksums-ios15.txt)
+          cat dist/checksums-ios15.txt
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ratspeak-core-ios15-ipa
+          path: |
+            ratspeak-core/dist/RatspeakCore-*-ios15.ipa
+            ratspeak-core/dist/checksums-ios15.txt
+          if-no-files-found: error
+          retention-days: 7
