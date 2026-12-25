@@ -37,7 +37,7 @@ cargo_env=(
     PATH="$cargo_dir:${CARGO_HOME:-$HOME/.cargo}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     TMPDIR="${TMPDIR:-/tmp}"
     CARGO_TARGET_DIR="$target_dir"
-    IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
+    IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 )
 for name in USER DEVELOPER_DIR CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN RATSPEAK_DISPLAY_VERSION; do
     if [[ -n "${!name:-}" ]]; then cargo_env+=("$name=${!name}"); fi

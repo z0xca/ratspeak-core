@@ -2,7 +2,7 @@ name: ratspeak-core
 options:
   bundleIdPrefix: org.ratspeak.core
   deploymentTarget:
-    iOS: 17.0
+    iOS: 15.0
 fileGroups: [../../src]
 configs:
   debug: debug

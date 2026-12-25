@@ -57,7 +57,7 @@ for pair in "$app:$app_id" "$tunnel:$tunnel_id"; do
   expect "$info" CFBundleIdentifier "${pair##*:}"
   expect "$info" CFBundleShortVersionString "$expected_version"
   expect "$info" CFBundleVersion "$expected_build"
-  expect "$info" MinimumOSVersion 17.0
+  expect "$info" MinimumOSVersion 15.0
   expect "$info" RatspeakAppGroup "$group"
   xcode="$(raw "$info" DTXcode)"
   if [[ ! "$xcode" =~ ^[0-9]+$ ]] || ((10#$xcode / 100 != 10#${expected_xcode%%.*})); then

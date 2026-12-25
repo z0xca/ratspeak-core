@@ -108,7 +108,7 @@ for declaration in \
   'PRODUCT_BUNDLE_IDENTIFIER: $(RATSPEAK_BUNDLE_ID)' \
   'PRODUCT_BUNDLE_IDENTIFIER: $(RATSPEAK_BUNDLE_ID).tunnel' \
   "DEVELOPMENT_TEAM: $expected_team_id" \
-  'iOS: 17.0' \
+  'iOS: 15.0' \
   'TARGETED_DEVICE_FAMILY: "1,2"' \
   'path: ratspeak-core_iOS/PrivacyInfo.xcprivacy' \
   'path: RatspeakCoreTunnel/PrivacyInfo.xcprivacy' \
